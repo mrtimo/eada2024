@@ -1,0 +1,204 @@
+>>>malloy
+source: inst is duckdb.table('instLevel.parquet') extend {
+ primary_key: OPEID
+}
+
+source: conference is duckdb.table('conference.csv') extend {
+    dimension: OPEID_str is concat("00",OPEID::string)
+    primary_key: OPEID_str
+    rename: Conference is `Conference Affiliation`
+}
+
+
+source: all_school is duckdb.table('schools*.parquet') extend {
+    dimension:
+    total_profit is (TOTAL_REVENUE_ALL - TOTAL_EXPENSE_ALL)
+    measure:
+    part_men is sum(PARTIC_MEN)
+    part_women is sum(PARTIC_WOMEN)
+    part_total is (sum(PARTIC_MEN) + sum(PARTIC_WOMEN))
+    total_exp_men is EXPENSE_MENALL.sum()
+    total_exp_women is EXPENSE_WOMENALL.sum()
+    total_exp is TOTAL_EXPENSE_ALL.sum()
+    football_revenue is TOTAL_REVENUE_ALL.sum() {where: Sports = "Football"}
+    basketball_womens_revenue is REVENUE_WOMENALL.sum() {where: Sports = "Basketball"}
+    basketball_mens_revenue is REVENUE_MENALL.sum() {where: Sports = "Basketball"}
+    enroll_men is inst.EFMaleCount.sum()
+    enroll_women is inst.EFFemaleCount.sum()
+    enrollment is inst.EFTotalCount.sum()
+    num_sports is count()
+    # percent
+    pct_athletes is part_total / enrollment
+    # percent
+    pct_men is part_men / part_total
+    profit_total is (sum(total_profit))
+
+    join_one: inst with OPEID
+    join_one: conference with OPEID
+    view: by_top_schools is {
+        group_by: institution_name
+        aggregate: part_total, profit_total
+        order_by: profit_total desc
+        limit: 3
+    }
+    view: by_top_football_schools is {
+        group_by: institution_name, conference.Conference
+        aggregate: num_sports
+        calculate: num_sports_rank is rank() {order_by: num_sports desc}
+        aggregate:  enrollment, pct_athletes, part_total, part_women, part_men, profit_total, football_revenue, basketball_mens_revenue, basketball_womens_revenue
+        --order_by: profit_total desc
+        where: ClassificationCode = 1
+        calculate: pct_ath_rank is rank()
+        calculate: rank_participants is rank() {order_by: part_total desc}
+        calculate: rank_conf_participants is rank() {order_by: part_total desc partition_by: Conference}
+        rank_enrollment is rank() {order_by: enrollment desc}
+        order_by: institution_name
+        limit: 200
+    }
+
+
+}
+
+source: all_instLevel is duckdb.sql("""
+   SELECT * FROM read_parquet('instLevel.parquet',
+   union_by_name = true
+   )
+""") extend {
+    --dimension:
+    --survey_year_clean is strptime!date((replace(survey_year,".parquet",'')),'%Y')
+}
+
+>>>malloy
+run: all_school -> {
+    group_by: institution_name --, PARTIC_MEN, PARTIC_WOMEN
+    aggregate: part_men, part_women
+   order_by: institution_name asc
+   nest: by_sport is {
+    group_by: Sports, total_profit
+    aggregate: part_men, part_women
+   }
+   
+}
+>>>malloy
+run: all_school -> {
+    group_by: institution_name
+    aggregate: part_total
+    --# bar_chart { size = spark y.independent}
+    --nest: by_year is {
+    --    group_by: survey_year_clean.year
+    --    aggregate: part_total
+    --}
+}
+>>>markdown
+Which schools have the most athletes? Uses all_school source
+>>>malloy
+run: all_school -> {
+    group_by: institution_name
+    aggregate: part_total
+    --where: survey_year_clean = @2022
+}
+>>>markdown
+Which schools have the most athletes? Uses school source
+>>>malloy
+run: all_school -> {
+    group_by: institution_name
+    aggregate: part_total, total_rev is sum(TOTAL_REVENUE_ALL)
+    where: TOTAL_REVENUE_ALL is not null
+    where: institution_name = 'Gonzaga University' | 'Santa Clara University' | 'Loyola Marymount University' | 'University of the Pacific' | 'Pepperdine University' | 'University of Portland' | 'Saint Marys College of California' | 'University of San Diego' | 'University of San Francisco' 
+    where: TOTAL_REVENUE_ALL is not null
+    nest: by_sport is {
+        group_by: Sports
+        aggregate: part_total
+    }
+}
+>>>malloy
+run: all_school -> {
+    group_by: institution_name
+    aggregate: part_total --, total_rev is sum(TOTAL_REVENUE_ALL)
+    --where: TOTAL_REVENUE_ALL is not null
+    where: institution_name = 'Gonzaga University' -- | 'Santa Clara University' | 'Loyola Marymount University' | 'University of the Pacific' | 'Pepperdine University' | 'University of Portland' | 'Saint Marys College of California' | 'University of San Diego' | 'University of San Francisco' 
+    --where: TOTAL_REVENUE_ALL is not null
+    --where: survey_year_clean.year = @2022
+    nest: by_sport is {
+        group_by: Sports, REV_MEN, REV_WOMEN, PARTIC_MEN, PARTIC_WOMEN
+        aggregate: part_total
+    }
+}
+>>>markdown
+## Look at this
+>>>malloy
+        
+
+run: all_school -> {
+    group_by: institution_name
+    aggregate: part_total --, total_rev is sum(TOTAL_REVENUE_ALL)
+    --where: TOTAL_REVENUE_ALL is not null
+    where: institution_name = 'Gonzaga University' | 'Santa Clara University' | 'Loyola Marymount University' | 'University of the Pacific' | 'Pepperdine University' | 'University of Portland' | 'Saint Marys College of California' | 'University of San Diego' | 'University of San Francisco' 
+    --where: TOTAL_REVENUE_ALL is not null
+    --where: survey_year_clean.year = @2022
+    nest: by_sport is {
+        group_by: Sports, REV_MEN, REV_WOMEN, PARTIC_MEN, PARTIC_WOMEN
+        aggregate: part_total
+    }
+}
+>>>malloy
+   -- # bar_chart {size=spark y.independent}
+  --      nest: over_time is {
+  --          group_by: survey_year_clean.year
+  --          aggregate: rev is TOTAL_REVENUE_ALL.sum()
+  --      }
+>>>malloy
+# shape_map
+run: all_school -> {
+    group_by: state_cd
+    aggregate: part_total
+    --where: survey_year_clean = @2022
+    
+}
+>>>malloy
+run: all_school -> {
+    group_by: state_cd
+   -- where: survey_year_clean = @2022
+    aggregate: part_total
+    --# bar_chart { size = spark y.independent}
+    --nest: by_year is {
+        --group_by: survey_year_clean.year
+      --  aggregate: part_men
+   -- }
+}
+>>>malloy
+run: all_school -> {
+    group_by: Sports
+    aggregate: part_total, pct_men
+    limit: 1000
+    nest: by_top_schools
+  
+}
+>>>malloy
+run: all_school -> {
+    group_by: Sports
+    aggregate: part_total, pct_men
+    limit: 1000
+    nest: by_top_schools
+  
+}
+>>>malloy
+    run: all_school -> {
+        group_by: conference.Conference
+        # bar_chart
+        nest: byTotalAthletes is {
+            group_by: institution_name
+            aggregate: part_total
+        }
+        aggregate: num_sports
+        calculate: num_sports_rank is rank() {order_by: num_sports desc}
+        aggregate:  enrollment, pct_athletes, part_total, part_women, part_men, profit_total, football_revenue, basketball_mens_revenue, basketball_womens_revenue
+        --order_by: profit_total desc
+        where: ClassificationCode = 1
+        calculate: pct_ath_rank is rank()
+        calculate: rank_participants is rank() {order_by: part_total desc}
+        calculate: rank_conf_participants is rank() {order_by: part_total desc partition_by: Conference}
+        rank_enrollment is rank() {order_by: enrollment desc}
+        --order_by: institution_name
+        limit: 200
+    }

@@ -1,0 +1,107 @@
+source: inst is duckdb.table('instLevel.parquet') extend {
+     primary_key: OPEID
+     dimension:
+    `School Name Cleaned` is replace(replace(replace(institution_name, 'University of', ''), 'University', ''), 'The', '')
+    `Shortened School Name` is trim(replace(`School Name Cleaned`, ' the', ''))
+}
+
+source: conference is duckdb.table('schools_cleanedLwithcommaIN.csv') extend {
+    rename: conf is conference
+    dimension: OPEID_str is concat("00",opeid::string)
+    dimension: OPEID_str1 is concat(OPEID_str,"00")
+    primary_key: OPEID_str1
+    --rename: Conference is `Conference Affiliation`
+}
+
+source: fbs_conf is duckdb.table('./fbs_with_opeid_final.csv') extend {
+    dimension: OPEID_str is concat("00",OPEID::string)
+    --dimension: OPEID_str1 is concat(OPEID_str,"00")
+    primary_key: OPEID_str
+    dimension:
+    # image { height=16px width=16px }
+    logo is concat('https://collegefootballdata.com/api/logos/48/', logo_filename)
+ 
+
+    view: by_schools is {
+        group_by: conference_short, conference
+        aggregate: num_schools is count()
+    }
+}
+
+source: all_school is duckdb.table('schools*.parquet') extend {
+    dimension:
+    total_profit is (TOTAL_REVENUE_ALL - TOTAL_EXPENSE_ALL)
+    measure:
+    part_men is sum(PARTIC_MEN)
+    part_women is sum(PARTIC_WOMEN)
+    part_total is (sum(PARTIC_MEN) + sum(PARTIC_WOMEN))
+    total_exp_men is EXPENSE_MENALL.sum()
+    total_exp_women is EXPENSE_WOMENALL.sum()
+    total_exp is TOTAL_EXPENSE_ALL.sum()
+    football_revenue is TOTAL_REVENUE_ALL.sum() {where: Sports = "Football"}
+    basketball_womens_revenue is REVENUE_WOMENALL.sum() {where: Sports = "Basketball"}
+    basketball_mens_revenue is REVENUE_MENALL.sum() {where: Sports = "Basketball"}
+    enroll_men is inst.EFMaleCount.sum()
+    enroll_women is inst.EFFemaleCount.sum()
+    enrollment is inst.EFTotalCount.sum()
+    num_sports is count()
+    # percent
+    pct_athletes is part_total / enrollment
+    # percent
+    pct_men is part_men / part_total
+    profit_total is (sum(total_profit))
+
+    join_one: inst with OPEID
+    join_one: conference with OPEID
+    join_one: fbs_conf with OPEID
+    view: by_top_schools is {
+        group_by: institution_name
+        aggregate: part_total, profit_total
+        order_by: profit_total desc
+        limit: 3
+    }
+    view: by_top_football_schools is {
+        group_by: institution_name, fbs_conf.conference_short, fbs_conf.logo
+        aggregate: num_sports
+        calculate: num_sports_rank is rank() {order_by: num_sports desc}
+        aggregate:  enrollment, pct_athletes, part_total, part_women, part_men, profit_total, football_revenue, basketball_mens_revenue, basketball_womens_revenue
+        --order_by: profit_total desc
+        where: ClassificationCode = 1
+        calculate: pct_ath_rank is rank()
+        calculate: rank_participants is rank() {order_by: part_total desc}
+        calculate: rank_conf_participants is rank() {order_by: part_total desc partition_by: conference_short}
+        rank_enrollment is rank() {order_by: enrollment desc}
+      order_by: institution_name
+        limit: 200
+    }
+
+    view: by_top_football_schools1 is {
+        group_by: institution_name, fbs_conf.conference
+        where: inst.classification_name ~ "NCAA Division I-FBS"
+        limit:200
+    }
+
+    view: by_conf is {
+        group_by: institution_name, fbs_conf.conference_short
+        where: inst.classification_name ~ "NCAA Division I-FBS"
+    }
+
+    view: by_cat is {
+        group_by: inst.classification_name,
+        --where: inst.classification_name = "NCAA Division I without football"
+        aggregate: num_schools is count()
+    }
+
+    view: by_cat1 is {
+        group_by: inst.institution_name, OPEID, inst.city_txt, inst.state_cd
+        where: inst.classification_name ~ "NCAA Division I-%"
+        --aggregate: num_schools is count()
+        where: Sports="Football"
+       -- aggregate:  enrollment, pct_athletes, part_total, part_women, part_men, profit_total, football_revenue, basketball_mens_revenue, basketball_womens_revenue
+      limit:1000
+    }
+
+
+}
+
+
